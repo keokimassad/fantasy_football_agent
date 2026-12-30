@@ -26,7 +26,29 @@ ALLOWED_HOSTS = frozenset(
 )
 MAX_RESPONSE_BYTES = 32 * 1024 * 1024
 MAX_REDIRECTS = 3
-DATASETS = ("schedules", "player-ids", "player-stats")
+DATASETS = ("schedules", "player-ids", "player-stats", "team-stats")
+TEAM_STAT_FIELDS = (
+    "def_sacks",
+    "def_interceptions",
+    "fumble_recovery_opp",
+    "def_tds",
+    "special_teams_tds",
+    "def_safeties",
+    "def_punt_blocks",
+    "def_fg_blocks",
+    "def_pat_blocks",
+    "def_2pt_made",
+    "def_qb_hits",
+    "def_fumbles_forced",
+    "passing_yards",
+    "rushing_yards",
+    "sack_yards_lost",
+    "sacks_suffered",
+    "passing_interceptions",
+    "fumbles_lost_total",
+    "passing_tds",
+    "rushing_tds",
+)
 REQUIRED_FIELDS = {
     "schedules": (
         "game_id",
@@ -40,6 +62,7 @@ REQUIRED_FIELDS = {
     ),
     "player-ids": ("gsis_id", "yahoo_id", "fantasypros_id", "sleeper_id"),
     "player-stats": ("player_id", "game_id", "season", "week", "position", "team"),
+    "team-stats": ("game_id", "season", "week", "team", "opponent_team"),
 }
 OPTIONAL_FIELDS = {
     "schedules": ("home_score", "away_score", "roof", "temp", "wind", "stadium"),
@@ -54,11 +77,13 @@ OPTIONAL_FIELDS = {
         "receptions",
         "targets",
     ),
+    "team-stats": TEAM_STAT_FIELDS,
 }
 IDENTITY_FIELDS = {
     "schedules": ("game_id",),
     "player-ids": ("gsis_id", "yahoo_id", "fantasypros_id", "sleeper_id"),
     "player-stats": ("player_id", "game_id"),
+    "team-stats": ("team", "game_id"),
 }
 
 
@@ -95,6 +120,8 @@ def dataset_url(dataset: str, season: int | None) -> str:
         raise NFLverseProbeError("A four-digit season from 1999 onward is required.")
     if dataset == "schedules":
         return f"{RELEASE_BASE}/schedules/games.csv"
+    if dataset == "team-stats":
+        return f"{RELEASE_BASE}/stats_team/stats_team_week_{season}.csv"
     return f"{RELEASE_BASE}/stats_player/stats_player_week_{season}.csv"
 
 
@@ -146,6 +173,11 @@ def _joint_columns(dataset: str) -> dict[str, tuple[str, ...]]:
             "kickoff_date_and_time": ("gameday", "gametime"),
             "both_teams": ("home_team", "away_team"),
             "both_scores": ("home_score", "away_score"),
+        }
+    if dataset == "team-stats":
+        return {
+            "team_and_game": ("team", "game_id"),
+            "team_and_opponent": ("team", "opponent_team"),
         }
     return {"player_and_game": ("player_id", "game_id")}
 
