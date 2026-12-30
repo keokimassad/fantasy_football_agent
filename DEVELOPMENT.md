@@ -6,6 +6,8 @@ For the public project overview and end-user workflow, see [README.md](README.md
 
 For the three-terminal live-draft startup and restart procedure, see [docs/live-draft-runbook.md](docs/live-draft-runbook.md). For the production architecture and 2026 live-draft findings, see [docs/architecture.md](docs/architecture.md) and [docs/postmortems/2026-live-draft.md](docs/postmortems/2026-live-draft.md).
 
+For the initial in-season provider decisions, validation evidence, and remaining gaps, see [docs/providers/provider-assessment.md](docs/providers/provider-assessment.md).
+
 ## Development Environment
 
 Target runtime:
