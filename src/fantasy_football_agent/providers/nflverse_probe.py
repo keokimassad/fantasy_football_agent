@@ -5,8 +5,8 @@ import csv
 import io
 import json
 import sys
-from collections.abc import Sequence
-from contextlib import closing
+from collections.abc import Iterator, Sequence
+from contextlib import closing, contextmanager
 from dataclasses import asdict, dataclass
 from http.client import HTTPException, HTTPSConnection
 from urllib.parse import urljoin, urlsplit
@@ -128,7 +128,7 @@ def _download_csv(url: str) -> bytes:
     raise NFLverseProbeError("Dataset exceeded the allowed number of redirects.")
 
 
-def _present(value: str) -> bool:
+def has_value(value: str) -> bool:
     """Treat blank and conventional CSV null markers as missing, but retain zero."""
     return value.strip().casefold() not in {"", "na", "n/a", "null", "nan"}
 
@@ -150,8 +150,20 @@ def _joint_columns(dataset: str) -> dict[str, tuple[str, ...]]:
     return {"player_and_game": ("player_id", "game_id")}
 
 
-def summarize_csv(dataset: str, season: int | None, body: bytes) -> DatasetReport:
-    """Validate a CSV and count selected field coverage without exposing row values."""
+def download_dataset(dataset: str, season: int | None) -> bytes:
+    """Download one known public CSV using the bounded HTTPS transport."""
+    return _download_csv(dataset_url(dataset, season))
+
+
+@contextmanager
+def read_dataset_csv(
+    dataset: str,
+    season: int | None,
+    body: bytes,
+    *,
+    additional_required: tuple[str, ...] = (),
+) -> Iterator[tuple[list[str], Iterator[list[str]]]]:
+    """Yield a validated header and row iterator without retaining parsed rows."""
     dataset_url(dataset, season)
     try:
         reader = csv.reader(io.StringIO(body.decode("utf-8-sig"), newline=""), strict=True)
@@ -159,9 +171,25 @@ def summarize_csv(dataset: str, season: int | None, body: bytes) -> DatasetRepor
         if not header or len(header) != len(set(header)):
             raise NFLverseProbeError("Dataset CSV header is missing or contains duplicate fields.")
 
-        if not set(REQUIRED_FIELDS[dataset]).issubset(header):
+        required = (*REQUIRED_FIELDS[dataset], *additional_required)
+        if not set(required).issubset(header):
             raise NFLverseProbeError("Dataset is missing one or more required CSV columns.")
 
+        def validated_rows() -> Iterator[list[str]]:
+            """Reject malformed rows, including rows outside the requested season."""
+            for row in reader:
+                if len(row) != len(header):
+                    raise NFLverseProbeError("Dataset contains a malformed CSV row.")
+                yield row
+
+        yield header, validated_rows()
+    except (UnicodeError, csv.Error):
+        raise NFLverseProbeError("Dataset was not a valid UTF-8 CSV.") from None
+
+
+def summarize_csv(dataset: str, season: int | None, body: bytes) -> DatasetReport:
+    """Validate a CSV and count selected field coverage without exposing row values."""
+    with read_dataset_csv(dataset, season, body) as (header, rows):
         fields = (*REQUIRED_FIELDS[dataset], *OPTIONAL_FIELDS[dataset])
         recognized = tuple(sorted(set(fields).intersection(header)))
         missing = tuple(sorted(set(OPTIONAL_FIELDS[dataset]).difference(header)))
@@ -173,24 +201,20 @@ def summarize_csv(dataset: str, season: int | None, body: bytes) -> DatasetRepor
         total_rows = 0
         selected_rows = 0
 
-        for row in reader:
-            if len(row) != len(header):
-                raise NFLverseProbeError("Dataset contains a malformed CSV row.")
+        for row in rows:
             total_rows += 1
             if season is not None and row[indexes["season"]] != str(season):
                 continue
             selected_rows += 1
 
             for field, index in indexes.items():
-                if _present(row[index]):
+                if has_value(row[index]):
                     nonmissing[field] += 1
                     if field in unique:
                         unique[field].add(row[index].strip())
             for group, columns in groups.items():
-                if all(column in indexes and _present(row[indexes[column]]) for column in columns):
+                if all(column in indexes and has_value(row[indexes[column]]) for column in columns):
                     joint[group] += 1
-    except (UnicodeError, csv.Error):
-        raise NFLverseProbeError("Dataset was not a valid UTF-8 CSV.") from None
 
     return DatasetReport(
         dataset=dataset,
@@ -209,7 +233,7 @@ def summarize_csv(dataset: str, season: int | None, body: bytes) -> DatasetRepor
 
 def probe_dataset(dataset: str, season: int | None) -> DatasetReport:
     """Retrieve and summarize one explicitly selected public dataset."""
-    body = _download_csv(dataset_url(dataset, season))
+    body = download_dataset(dataset, season)
     return summarize_csv(dataset, season, body)
 
 
